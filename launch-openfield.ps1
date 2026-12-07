@@ -283,6 +283,15 @@ try {
                 asset_name = $parserAsset.name
                 sha256     = $parserFinalSha
             }) -Force
+            $tablesPathForMeta = Join-Path $ScriptDir 'tables.ofpd'
+            if ((Test-Path -LiteralPath $tablesPathForMeta -PathType Leaf) -and ((Get-Item -LiteralPath $tablesPathForMeta).Length -gt 0)) {
+                $staleSha = Get-LocalSha256 -FilePath $tablesPathForMeta
+                $meta | Add-Member -NotePropertyName 'stale_tables_sha' -NotePropertyValue $staleSha -Force
+            }
+            else {
+                $meta.PSObject.Properties.Remove('stale_tables_sha')
+            }
+            $meta.PSObject.Properties.Remove('tables_needs_rebuild')
             Save-Metadata -Meta $meta
             Write-Host "  [OK] Installed ofpd-parser.exe ($($parserRelease.tag_name))." -ForegroundColor Green
         }
@@ -462,10 +471,37 @@ try {
 
     Write-Host "`n[2/6] Checking tables.ofpd..." -ForegroundColor Cyan
     $tablesPath = Join-Path $ScriptDir 'tables.ofpd'
-    if ((Test-Path -LiteralPath $tablesPath -PathType Leaf) -and ((Get-Item -LiteralPath $tablesPath).Length -gt 0)) {
+    $tablesBakPath = Join-Path $ScriptDir 'tables.ofpd.bak'
+    $tablesTmpPath = Join-Path $ScriptDir 'tables.ofpd.tmp'
+    $tablesExists = (Test-Path -LiteralPath $tablesPath -PathType Leaf) -and ((Get-Item -LiteralPath $tablesPath).Length -gt 0)
+    $staleTablesSha = if ($meta.PSObject.Properties['stale_tables_sha']) { [string]$meta.stale_tables_sha } else { '' }
+    $needTablesRebuild = $false
+
+    if ($tablesExists) {
+        if ($needParserUpdate) {
+            $needTablesRebuild = $true
+        }
+        elseif (-not [string]::IsNullOrWhiteSpace($staleTablesSha)) {
+            $currentTablesSha = Get-LocalSha256 -FilePath $tablesPath
+            if ($currentTablesSha -eq $staleTablesSha) {
+                $needTablesRebuild = $true
+            }
+            else {
+                # User replaced tables.ofpd manually (e.g. copied from another machine)
+                $meta.PSObject.Properties.Remove('stale_tables_sha')
+                Save-Metadata -Meta $meta
+            }
+        }
+    }
+
+    if ($tablesExists -and -not $needTablesRebuild) {
         Write-Host "  [OK] tables.ofpd already exists. Skipping parse." -ForegroundColor Green
     }
     else {
+        if ($tablesExists -and $needTablesRebuild) {
+            Write-Host "  [*] New ofpd-parser.exe version detected. Rebuilding tables.ofpd..." -ForegroundColor Yellow
+        }
+
         $overfieldDir = Find-OverfieldPath -CliPath $Overfield
         if (-not $overfieldDir) {
             Write-Host "[!] Could not locate the Overfield game folder via Steam or OVERFIELD_PATH." -ForegroundColor Red
@@ -476,9 +512,28 @@ try {
 
         Write-Host "  [*] Found Overfield at: $overfieldDir" -ForegroundColor DarkGray
         Write-Host "  [*] Running ofpd-parser.exe..." -ForegroundColor Yellow
-        & $parserTarget -client $overfieldDir -out ".\tables.ofpd"
-        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $tablesPath -PathType Leaf)) {
-            throw "ofpd-parser.exe failed (exit code: $LASTEXITCODE)."
+        Remove-Item -LiteralPath $tablesTmpPath -Force -ErrorAction SilentlyContinue
+        try {
+            & $parserTarget -client $overfieldDir -out $tablesTmpPath
+            if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $tablesTmpPath -PathType Leaf) -or ((Get-Item -LiteralPath $tablesTmpPath).Length -le 0)) {
+                throw "ofpd-parser.exe failed (exit code: $LASTEXITCODE)."
+            }
+
+            if ($tablesExists) {
+                Move-Item -LiteralPath $tablesPath -Destination $tablesBakPath -Force
+                Write-Host "  [*] Backed up existing tables.ofpd to tables.ofpd.bak." -ForegroundColor Yellow
+            }
+
+            Move-Item -LiteralPath $tablesTmpPath -Destination $tablesPath -Force
+        }
+        finally {
+            Remove-Item -LiteralPath $tablesTmpPath -Force -ErrorAction SilentlyContinue
+        }
+
+        if ($meta.PSObject.Properties['stale_tables_sha'] -or $meta.PSObject.Properties['tables_needs_rebuild']) {
+            $meta.PSObject.Properties.Remove('stale_tables_sha')
+            $meta.PSObject.Properties.Remove('tables_needs_rebuild')
+            Save-Metadata -Meta $meta
         }
         Write-Host "  [OK] Generated tables.ofpd." -ForegroundColor Green
     }

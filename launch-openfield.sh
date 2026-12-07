@@ -374,6 +374,65 @@ PY
     fi
 }
 
+meta_get_value() {
+    local key="$1"
+    [[ -f "$META_PATH" ]] || return 0
+
+    if [[ "$JSON_TOOL" == "python3" ]]; then
+        python3 - "$META_PATH" "$key" <<'PY' 2>/dev/null || true
+import json, sys
+path, key = sys.argv[1:3]
+with open(path, "r", encoding="utf-8") as f:
+    data = json.load(f)
+val = data.get(key, "")
+print(val if isinstance(val, str) else "")
+PY
+    else
+        jq -r --arg k "$key" '.[$k] | if type == "string" then . else "" end' "$META_PATH" 2>/dev/null || true
+    fi
+}
+
+meta_set_value() {
+    local key="$1"
+    local val="$2"
+
+    if [[ "$JSON_TOOL" == "python3" ]]; then
+        python3 - "$META_PATH" "$key" "$val" <<'PY'
+import json, os, sys
+path, key, val = sys.argv[1:4]
+data = {}
+if os.path.isfile(path):
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if not isinstance(data, dict):
+            data = {}
+    except Exception:
+        data = {}
+if val:
+    data[key] = val
+else:
+    data.pop(key, None)
+with open(path, "w", encoding="utf-8") as f:
+    json.dump(data, f, indent=2)
+    f.write("\n")
+PY
+    else
+        local base="{}"
+        if [[ -f "$META_PATH" ]]; then
+            base="$(jq -c 'if type == "object" then . else {} end' "$META_PATH" 2>/dev/null || echo "{}")"
+        fi
+        local tmp_meta
+        tmp_meta="$(mktemp)"
+        if [[ -n "$val" ]]; then
+            jq --arg k "$key" --arg v "$val" '.[$k] = $v' <<<"$base" > "$tmp_meta"
+        else
+            jq --arg k "$key" 'del(.[$k])' <<<"$base" > "$tmp_meta"
+        fi
+        mv -f "$tmp_meta" "$META_PATH"
+    fi
+}
+
 download_file_with_verification() {
     local url="$1"
     local dest="$2"
@@ -594,6 +653,11 @@ if [[ "$need_parser_update" -eq 1 ]]; then
     install_downloaded_binary "$dl_file" "$parser_asset_name" "$PARSER_TARGET" "ofpd-parser" "$work_tmp"
     final_bin_sha="$(get_local_sha256 "$PARSER_TARGET")"
     meta_set "ofpd_parser" "$PARSER_REPO_SLUG" "$parser_tag" "$parser_asset_name" "$dl_sha" "$final_bin_sha"
+    if [[ -s "$SCRIPT_DIR/tables.ofpd" ]]; then
+        meta_set_value "stale_tables_sha" "$(get_local_sha256 "$SCRIPT_DIR/tables.ofpd")"
+    else
+        meta_set_value "stale_tables_sha" ""
+    fi
     rm -rf "$work_tmp"
     trap - EXIT
     log_ok "  [OK] Installed ofpd-parser ($parser_tag)."
@@ -725,22 +789,68 @@ find_overfield_path() {
 
 printf "\n${C_CYAN}[2/6] Checking tables.ofpd...${C_RESET}\n"
 TABLES_PATH="$SCRIPT_DIR/tables.ofpd"
+TABLES_BAK_PATH="$SCRIPT_DIR/tables.ofpd.bak"
+TABLES_TMP_PATH="$SCRIPT_DIR/tables.ofpd.tmp"
+
+tables_exists=0
 if [[ -s "$TABLES_PATH" ]]; then
+    tables_exists=1
+fi
+
+stale_tables_sha="$(meta_get_value "stale_tables_sha")"
+need_tables_rebuild=0
+
+if [[ "$tables_exists" -eq 1 ]]; then
+    if [[ "$need_parser_update" -eq 1 ]]; then
+        need_tables_rebuild=1
+    elif [[ -n "$stale_tables_sha" ]]; then
+        current_tables_sha="$(get_local_sha256 "$TABLES_PATH")"
+        if [[ "$current_tables_sha" == "$stale_tables_sha" ]]; then
+            need_tables_rebuild=1
+        else
+            # User replaced tables.ofpd manually (e.g. copied from another machine)
+            meta_set_value "stale_tables_sha" ""
+        fi
+    fi
+fi
+
+if [[ "$tables_exists" -eq 1 && "$need_tables_rebuild" -eq 0 ]]; then
     log_ok "  [OK] tables.ofpd already exists. Skipping parse."
 else
+    if [[ "$tables_exists" -eq 1 && "$need_tables_rebuild" -eq 1 ]]; then
+        log_warn "  [*] New ofpd-parser version detected. Rebuilding tables.ofpd..."
+    fi
+
     overfield_dir="$(find_overfield_path || true)"
     if [[ -z "$overfield_dir" ]]; then
         log_err "[!] Could not locate the Overfield game folder via Steam or OVERFIELD_PATH."
         log_warn "    On a dedicated Linux server without the game installed, either:"
-        log_warn "      1) Copy 'tables.ofpd' into: $SCRIPT_DIR"
+        log_warn "      1) Copy a newly generated 'tables.ofpd' into: $SCRIPT_DIR"
         log_warn "      2) Or pass -o /path/to/Overfield (or set OVERFIELD_PATH in .env)"
         exit 1
     fi
 
     log_gray "  [*] Found Overfield at: $overfield_dir"
     log_warn "  [*] Running ofpd-parser..."
-    "$PARSER_TARGET" -client "$overfield_dir" -out "$TABLES_PATH" || die "ofpd-parser failed."
-    [[ -s "$TABLES_PATH" ]] || die "ofpd-parser did not produce '$TABLES_PATH'."
+    rm -f "$TABLES_TMP_PATH"
+    if ! "$PARSER_TARGET" -client "$overfield_dir" -out "$TABLES_TMP_PATH"; then
+        rm -f "$TABLES_TMP_PATH"
+        die "ofpd-parser failed."
+    fi
+    if [[ ! -s "$TABLES_TMP_PATH" ]]; then
+        rm -f "$TABLES_TMP_PATH"
+        die "ofpd-parser did not produce a valid '$TABLES_PATH'."
+    fi
+
+    if [[ "$tables_exists" -eq 1 ]]; then
+        mv -f "$TABLES_PATH" "$TABLES_BAK_PATH"
+        log_warn "  [*] Backed up existing tables.ofpd to tables.ofpd.bak."
+    fi
+
+    mv -f "$TABLES_TMP_PATH" "$TABLES_PATH"
+    if [[ -n "$stale_tables_sha" ]]; then
+        meta_set_value "stale_tables_sha" ""
+    fi
     log_ok "  [OK] Generated tables.ofpd."
 fi
 
