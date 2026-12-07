@@ -1,5 +1,7 @@
 *
 
 !.gitignore
+!.gitattributes
 !README.md
+!launch-openfield.sh
 !launch-openfield.ps1
