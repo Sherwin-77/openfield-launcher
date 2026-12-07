@@ -1,10 +1,10 @@
 # OpenField Launcher
 
-A single-script Windows PowerShell launcher (`launch-overfield.ps1`) that automates downloading, configuring, and running a local [OpenField](https://github.com/MarchSnow-1/OpenField) server for Overfield.
+A single-script Windows PowerShell launcher (`launch-openfield.ps1`) that automates downloading, configuring, and running a local [OpenField](https://github.com/MarchSnow-1/OpenField) server for Overfield.
 
-## What `launch-overfield.ps1` Does
+## What `launch-openfield.ps1` Does
 
-When executed, `launch-overfield.ps1` requests Administrator privileges (if not already elevated) and runs through six steps:
+When executed, `launch-openfield.ps1` requests Administrator privileges (if not already elevated) and runs through six steps:
 
 1. **Downloads / Updates Binaries**: Fetches the latest Windows releases of `ofpd-parser.exe` and `openfield.exe` from GitHub, verifies SHA-256 checksums when provided, and tracks installed versions in `.openfield-meta.json`.
 2. **Parses Game Tables**: Locates your Overfield installation (via `-Overfield`, Steam registry/library folders, or `OVERFIELD_PATH`) and runs `ofpd-parser.exe` to generate `tables.ofpd` if it does not already exist.
@@ -18,13 +18,13 @@ When executed, `launch-overfield.ps1` requests Administrator privileges (if not 
 Run the script from PowerShell in the project directory:
 
 ```powershell
-.\launch-overfield.ps1
+.\launch-openfield.ps1
 ```
 
 If PowerShell blocks script execution due to execution policy, run:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\launch-overfield.ps1
+powershell -ExecutionPolicy Bypass -File .\launch-openfield.ps1
 ```
 
 ### Parameters
@@ -38,12 +38,12 @@ powershell -ExecutionPolicy Bypass -File .\launch-overfield.ps1
 Example with an explicit game path:
 
 ```powershell
-.\launch-overfield.ps1 -Overfield "D:\SteamLibrary\steamapps\common\Overfield"
+.\launch-openfield.ps1 -Overfield "D:\SteamLibrary\steamapps\common\Overfield"
 ```
 
 ### Optional `.env` Configuration
 
-You can place a `.env` file in the same directory as `launch-overfield.ps1` (process environment variables take precedence):
+You can place a `.env` file in the same directory as `launch-openfield.ps1` (process environment variables take precedence):
 
 - `GITHUB_TOKEN` or `GH_TOKEN`: GitHub personal access token to avoid GitHub API rate limits when checking/downloading releases.
 - `OVERFIELD_PATH`: Fallback path to the Overfield directory if Steam auto-detection does not find it.
@@ -57,7 +57,7 @@ This launcher relies on and downloads releases from the following upstream proje
 
 ## Disclaimer
 
-- **Upstream Repositories & Binaries**: This repository only provides `launch-overfield.ps1` as a convenience wrapper and is not affiliated with `MarchSnow-1/OpenField` or `MarchSnow-1/OFPD-Parser`. The script downloads and executes third-party binaries from those repositories by default (or from repositories you pass via `-OfpdParserRepo` / `-OpenFieldRepo`). Review the upstream repositories and use them at your own risk.
+- **Upstream Repositories & Binaries**: This repository only provides `launch-openfield.ps1` as a convenience wrapper and is not affiliated with `MarchSnow-1/OpenField` or `MarchSnow-1/OFPD-Parser`. The script downloads and executes third-party binaries from those repositories by default (or from repositories you pass via `-OfpdParserRepo` / `-OpenFieldRepo`). Review the upstream repositories and use them at your own risk.
 - **Root Certificate & `hosts` Modifications**: To allow the game client's local HTTPS OAuth flow (`sdkapi-of-global.inutan.com`), the script installs the locally generated certificate (`data/tls/server.crt`) into your Windows **Local Machine Trusted Root Certification Authorities** store (`LocalMachine\Root`) and redirects `dsp-global-of.inutan.com` and `sdkapi-of-global.inutan.com` to `127.0.0.1` in your `hosts` file. Any certificate in `LocalMachine\Root` is trusted system-wide on your PC—keep your `data/tls/` directory private, only run this on a machine you trust, and revert these changes when you no longer need the local server.
 
 ## How to Undo / Uninstall
