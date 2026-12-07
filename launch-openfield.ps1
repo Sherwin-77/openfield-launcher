@@ -470,7 +470,7 @@ try {
         if (-not $overfieldDir) {
             Write-Host "[!] Could not locate the Overfield game folder via Steam or OVERFIELD_PATH." -ForegroundColor Red
             Write-Host "    Please set OVERFIELD_PATH (in environment or .env) or run with:" -ForegroundColor Yellow
-            Write-Host "    .\install-openfield.ps1 -Overfield `"C:\path\to\steamapps\common\Overfield`"" -ForegroundColor Yellow
+            Write-Host "    .\launch-openfield.ps1 -Overfield `"C:\path\to\steamapps\common\Overfield`"" -ForegroundColor Yellow
             Exit-Script -Code 1
         }
 
